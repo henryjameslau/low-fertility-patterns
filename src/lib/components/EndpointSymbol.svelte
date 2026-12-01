@@ -17,6 +17,6 @@
 	{:else if index % 4 === 2}
 		<path d="M0,-5.5 L5,4 L-5,4 Z" />
 	{:else}
-		<path d="M0,-6 L5,0 L0,6 L-5,0 Z" />
+		<rect x="-4.5" y="-4.5" width="9" height="9" transform="rotate(45)" />
 	{/if}
 </g>

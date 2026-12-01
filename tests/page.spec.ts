@@ -6,6 +6,21 @@ import {
 	parseFertilityCSV
 } from "../src/lib/data/transform.js";
 
+function contrastRatio(foreground: string, background: string) {
+	const luminances = [foreground, background].map((color) => {
+		const channels = color
+			.match(/[\d.]+/g)!
+			.slice(0, 3)
+			.map(Number)
+			.map((value) => {
+				const channel = value / 255;
+				return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+			});
+		return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+	});
+	return (Math.max(...luminances) + 0.05) / (Math.min(...luminances) + 0.05);
+}
+
 async function scrollScene(page: Page, index: number, offset: number) {
 	const section = page.locator(`section[data-id="section-${index}"]`);
 	await expect(section).toBeAttached();
@@ -26,16 +41,15 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 
 	test("page loads with hero section", async ({ page }) => {
 		const hero = page.locator("h1").first();
-		await expect(hero).toContainText("Very Low Fertility Patterns");
+		await expect(hero).toHaveText("How very low fertility spread around the world");
+		await expect(page).toHaveTitle("How very low fertility spread around the world - Prototype");
 	});
 
 	test("empty highlights do not render an empty callout", async ({ page }) => {
 		const first = page.locator('section[data-id="section-0"]');
 		await expect(first).toBeAttached();
 		await expect(first.locator(".section-highlight")).toHaveCount(0);
-		await expect(page.locator('section[data-id="section-3"] .section-highlight')).toContainText(
-			"Italy shows a sharper decline"
-		);
+		await expect(page.locator('section[data-id="section-3"] .section-highlight')).toHaveCount(0);
 	});
 
 	test("array narrative text renders separate paragraphs", async ({ page }) => {
@@ -71,7 +85,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 		test(`chart titles describe the comparison separately from section headings at ${width}px`, async ({
 			page
 		}) => {
-			await page.setViewportSize({ width, height: 1000 });
+			await page.setViewportSize({ width, height: width < 768 ? 1400 : 1000 });
 			const errors: string[] = [];
 			page.on("pageerror", (error) => errors.push(error.message));
 			const titles = [
@@ -83,7 +97,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 			];
 			for (const [index, title] of titles.entries()) {
 				await scrollScene(page, index, 0.4);
-				const heading = page.locator(".chart-header h2");
+				const heading = page.locator(".chart-header h3");
 				await expect(heading).toHaveText(title);
 				const sectionTitle = await page
 					.locator(`section[data-id="section-${index}"] .section-title`)
@@ -103,7 +117,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 		const caption = page.locator(".section-title").filter({ hasText: "Early births declined" });
 		await expect(caption).toBeAttached();
 		await caption.evaluate((element) => element.scrollIntoView({ block: "center" }));
-		await expect(page.locator(".chart-header h2")).toHaveText(
+		await expect(page.locator(".chart-header h3")).toHaveText(
 			"Births shifted towards older ages in Sweden and Italy"
 		);
 		await expect(
@@ -125,7 +139,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 		test(`age-group facets share scales, colours and symbols with tracking values at ${width}px`, async ({
 			page
 		}) => {
-			const height = width < 768 ? 844 : 1000;
+			const height = width < 768 ? 1400 : 1000;
 			await page.setViewportSize({ width, height });
 			const response = await page.request.get("/data/asfr.csv");
 			const source = parseASFRCSV(await response.text());
@@ -142,12 +156,12 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 			let previousOffset = -1;
 			for (const offset of [0.15, 0.5, 0.15, 0.85]) {
 				await scrollScene(page, 3, offset);
-				await expect(page.locator(".chart-header h2")).toHaveText(
+				await expect(page.locator(".chart-header h3")).toHaveText(
 					"Births shifted towards older ages in Sweden and Italy"
 				);
 				await expect(facets).toHaveCount(2);
 				await expect(background.locator(".facet-units")).toHaveText("Births per woman");
-				expect(await facets.locator("h3").allTextContents()).toEqual(["Sweden", "Italy"]);
+				expect(await facets.locator("h4").allTextContents()).toEqual(["Sweden", "Italy"]);
 				const first = (await facets.first().boundingBox())!;
 				const second = (await facets.last().boundingBox())!;
 				if (width >= 768) {
@@ -180,7 +194,10 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 						const upper = calculateCohortEarlyLate(source[iso][Math.ceil(year)])[group.type]!;
 						const expected = lower + (upper - lower) * (year - Math.floor(year));
 						await expect(label.locator(".label-value")).toHaveText(expected.toFixed(2));
-						await expect(label).toHaveAttribute("fill", group.color);
+						await expect(label).toHaveAttribute(
+							"fill",
+							group.type === "late" ? "#66751F" : group.color
+						);
 						await expect(symbols.nth(index)).toHaveAttribute("fill", group.color);
 						await expect(symbols.nth(index)).toHaveAttribute("data-symbol", group.symbol);
 						await expect(facet.locator(".path-line").nth(index)).toHaveAttribute(
@@ -195,7 +212,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 						const facetBounds = (await facet.boundingBox())!;
 						expect(bounds.x + bounds.width).toBeLessThanOrEqual(facetBounds.x + facetBounds.width);
 					}
-					const svg = (await facet.locator("svg").boundingBox())!;
+					const svg = (await facet.locator("svg.layercake-layout-svg").boundingBox())!;
 					expect(svg.y).toBeGreaterThanOrEqual(0);
 					expect(svg.y + svg.height).toBeLessThanOrEqual(height);
 					const unitBounds = (await background.locator(".facet-units").boundingBox())!;
@@ -240,7 +257,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 		test(`line charts use years, direct labels and endpoint symbols at ${width}px`, async ({
 			page
 		}) => {
-			await page.setViewportSize({ width, height: 1000 });
+			await page.setViewportSize({ width, height: width < 768 ? 1400 : 1000 });
 			const errors: string[] = [];
 			page.on("pageerror", (error) => errors.push(error.message));
 			await scrollScene(page, 0, 0.85);
@@ -277,7 +294,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 				expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
 			}
 			await scrollScene(page, 2, 0.85);
-			await expect(page.locator(".chart-header h2")).toHaveText(
+			await expect(page.locator(".chart-header h3")).toHaveText(
 				"Fertility recovered temporarily in Czechia but reached new lows in Korea"
 			);
 			await expect(labels).toHaveCount(4);
@@ -295,8 +312,8 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 	for (const width of [1440, 1024, 390]) {
 		test(`cohort age profiles trace UN rates with shared Japan/USA facets at ${width}px`, async ({
 			page
-		}) => {
-			const height = width < 768 ? 844 : 1000;
+		}, testInfo) => {
+			const height = width < 768 ? 1400 : 1000;
 			await page.setViewportSize({ width, height });
 			const requests: string[] = [];
 			const errors: string[] = [];
@@ -308,12 +325,13 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 			const background = page.locator(".scroller-background");
 			const facets = background.locator(".cohort-age-facets .country-facet");
 			const cohortYears = [1940, 1950, 1960, 1970];
-			const colors = ["#206095", "#A8BD3A", "#003C57", "#27A0CC"];
+			const colors = ["#CDE594", "#80C6A3", "#1F9EB7", "#080C54"];
+			const labelColors = ["#66751F", "#005253", "#206095", "#080C54"];
 			let previousX = -1;
 			let previousOffset = -1;
 			for (const offset of [0.15, 0.5, 0.15, 0.85]) {
 				await scrollScene(page, 4, offset);
-				await expect(page.locator(".chart-header h2")).toHaveText(
+				await expect(page.locator(".chart-header h3")).toHaveText(
 					"Later births did not always mean fewer children in Japan and the USA"
 				);
 				await expect(facets).toHaveCount(2);
@@ -349,7 +367,15 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 					const age = 15 + value * 34;
 					const labels = facet.locator(".direct-label");
 					const symbols = facet.locator(".endpoint-symbol");
-					await expect(labels).toHaveCount(4);
+					await expect(labels).toHaveCount(width < 768 ? 0 : 4);
+					if (width < 768) {
+						await expect(symbols).toHaveCount(0);
+					}
+					expect(
+						await facet
+							.locator(".path-line")
+							.evaluateAll((lines) => lines.map((line) => line.getAttribute("stroke")))
+					).toEqual(colors);
 					for (const [index, label] of (await labels.all()).entries()) {
 						const cohort = cohortYears[index];
 						const lowerAge = Math.floor(age);
@@ -359,7 +385,9 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 						const expected = (lower + (upper - lower) * (age - lowerAge)) * 1000;
 						await expect(label.locator(".country-name")).toHaveText(`Born ${cohort}`);
 						await expect(label.locator(".label-value")).toHaveText(expected.toFixed(2));
-						await expect(label).toHaveAttribute("fill", colors[index]);
+						await expect(label).toHaveAttribute("fill", labelColors[index]);
+						const textColor = await label.evaluate((element) => getComputedStyle(element).fill);
+						expect(contrastRatio(textColor, "rgb(255, 255, 255)")).toBeGreaterThanOrEqual(4.5);
 						await expect(symbols.nth(index)).toHaveAttribute("fill", colors[index]);
 						await expect(symbols.nth(index)).toHaveAttribute("data-symbol", String(index));
 						const symbolX = Number(
@@ -370,7 +398,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 						const facetBounds = (await facet.boundingBox())!;
 						expect(bounds.x + bounds.width).toBeLessThanOrEqual(facetBounds.x + facetBounds.width);
 					}
-					const svg = (await facet.locator("svg").boundingBox())!;
+					const svg = (await facet.locator("svg.layercake-layout-svg").boundingBox())!;
 					expect(svg.y).toBeGreaterThanOrEqual(0);
 					expect(svg.y + svg.height).toBeLessThanOrEqual(height);
 					const xTicks = await facet.locator(".x-axis .tick text").allTextContents();
@@ -387,7 +415,10 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 				expect(cursors[0]).toEqual(cursors[1]);
 				expect(ticks[0]).toEqual(ticks[1]);
 				expect(ticks[0].map(Number)).toEqual([0, 50, 100, 150, 200, 250, 300]);
-				const x = Number(await facets.first().locator(".direct-label").first().getAttribute("x"));
+				const x =
+					width < 768
+						? (await facets.first().locator(".year-cursor line").boundingBox())!.x
+						: Number(await facets.first().locator(".direct-label").first().getAttribute("x"));
 				if (offset > previousOffset) expect(x).toBeGreaterThan(previousX);
 				else expect(x).toBeLessThan(previousX);
 				previousX = x;
@@ -397,6 +428,20 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 				page.getByRole("button", { name: "Download all the data (Excel)" })
 			).toHaveAttribute("download", "all-fertility-data.xlsx");
 			expect(requests.some((url) => url.endsWith("/data/cohort.csv"))).toBe(false);
+			await background.locator(":scope > .chart-container").screenshot({
+				path: testInfo.outputPath("cohort-sequential.png")
+			});
+			await page.emulateMedia({ reducedMotion: "reduce" });
+			await expect(page.locator(".guided-story")).toHaveAttribute("data-story-mode", "inline");
+			const inlineFacets = page.locator(".inline-scene .cohort-age-facets .country-facet");
+			await expect(inlineFacets).toHaveCount(2);
+			for (const facet of await inlineFacets.all()) {
+				expect(
+					await facet
+						.locator(".path-line")
+						.evaluateAll((lines) => lines.map((line) => line.getAttribute("stroke")))
+				).toEqual(colors);
+			}
 			expect(errors).toEqual([]);
 		});
 	}
@@ -419,7 +464,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 			test(`${scene.name} chart tracks country names and interpolated values at ${width}px`, async ({
 				page
 			}) => {
-				await page.setViewportSize({ width, height: 1000 });
+				await page.setViewportSize({ width, height: width < 768 ? 1400 : 1000 });
 				const response = await page.request.get("/data/fertility.csv");
 				const records = parseFertilityCSV(await response.text());
 				const countries = scene.countries;
@@ -443,8 +488,16 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 							Number(await background.locator(".line-endpoints").getAttribute("data-progress"))
 						)
 						.toBeCloseTo(offset / 0.8, 2);
-					await expect(page.locator(".chart-header h2")).toHaveText(scene.title);
+					await expect(page.locator(".chart-header h3")).toHaveText(scene.title);
 					await expect(labels).toHaveCount(Object.keys(countries).length);
+					const yellowCountry = scene.index === 0 ? "Spain" : "Czechia";
+					await expect(labels.filter({ hasText: yellowCountry })).toHaveAttribute(
+						"fill",
+						"#66751F"
+					);
+					await expect(
+						background.locator(`.path-line[data-country="${countries[yellowCountry]}"]`)
+					).toHaveAttribute("stroke", "#A8BD3A");
 					const progress = Number(
 						await background.locator(".line-endpoints").getAttribute("data-progress")
 					);
@@ -497,7 +550,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 
 	for (const width of [1440, 390]) {
 		test(`narrative lines draw and rewind continuously at ${width}px`, async ({ page }) => {
-			await page.setViewportSize({ width, height: 1000 });
+			await page.setViewportSize({ width, height: width < 768 ? 1400 : 1000 });
 			const progress = page.locator(".scroller-background .line-endpoints");
 			const line = page.locator(".scroller-background .path-line").first();
 			await scrollScene(page, 0, 0.1);
@@ -537,7 +590,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 				.toBeCloseTo(0.25, 2);
 			expect(Number(await line.getAttribute("stroke-dashoffset"))).toBeGreaterThan(0);
 			await scrollScene(page, 1, 0.2);
-			await expect(page.locator(".chart-header h2")).toHaveText(
+			await expect(page.locator(".chart-header h3")).toHaveText(
 				"Lowest-low fertility reached countries across Europe, Asia, Latin America and Africa"
 			);
 			const year = page.locator(".scroller-background .year-label");
@@ -558,58 +611,32 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 	}) => {
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		await page.reload();
-		await scrollScene(page, 0, 0.2);
-		await expect(page.locator(".scroller-background .line-endpoints")).toHaveAttribute(
-			"data-progress",
-			"1"
-		);
-		await expect(page.locator(".scroller-background .path-line").first()).toHaveAttribute(
-			"stroke-dashoffset",
-			"0"
-		);
-		await expect(page.locator(".year-cursor")).toHaveCount(0);
-		await expect(page.locator(".scroller-background .direct-label").first()).toBeVisible();
-		await scrollScene(page, 2, 0.2);
-		await expect(page.locator(".chart-header h2")).toHaveText(
-			"Fertility recovered temporarily in Czechia but reached new lows in Korea"
-		);
-		await expect(page.locator(".scroller-background .line-endpoints")).toHaveAttribute(
-			"data-progress",
-			"1"
-		);
-		await expect(page.locator(".scroller-background .label-value")).toHaveCount(4);
-		await expect(page.locator(".scroller-background .threshold-annotation text")).toHaveText(
+		await expect(page.locator(".guided-story")).toHaveAttribute("data-story-mode", "inline");
+		await expect(page.locator(".inline-scene")).toHaveCount(5);
+		await expect(page.locator("svelte-scroller-outer")).toHaveCount(0);
+		for (const lines of await page.locator(".guided-story .line-endpoints").all()) {
+			await expect(lines).toHaveAttribute("data-progress", "1");
+		}
+		for (const line of await page.locator(".guided-story .path-line").all()) {
+			await expect(line).toHaveAttribute("stroke-dashoffset", "0");
+		}
+		await expect(page.locator('[data-id="section-0"] .direct-label')).toHaveCount(3);
+		await expect(page.locator('[data-id="section-2"] .label-value')).toHaveCount(4);
+		await expect(page.locator('[data-id="section-3"] .label-value')).toHaveCount(4);
+		await expect(page.locator('[data-id="section-4"] .label-value')).toHaveCount(8);
+		await expect(page.locator('[data-id="section-2"] .threshold-annotation text')).toHaveText(
 			"Very low fertility: 1.3"
 		);
 		await expect(page.locator(".year-cursor")).toHaveCount(0);
-		await scrollScene(page, 3, 0.2);
-		await expect(page.locator(".chart-header h2")).toHaveText(
-			"Births shifted towards older ages in Sweden and Italy"
-		);
-		await expect(page.locator(".scroller-background .country-facet")).toHaveCount(2);
-		for (const lines of await page.locator(".scroller-background .line-endpoints").all()) {
-			await expect(lines).toHaveAttribute("data-progress", "1");
-		}
-		await expect(page.locator(".scroller-background .label-value")).toHaveCount(4);
-		await expect(page.locator(".year-cursor")).toHaveCount(0);
-		await scrollScene(page, 4, 0.2);
-		await expect(page.locator(".chart-header h2")).toHaveText(
-			"Later births did not always mean fewer children in Japan and the USA"
-		);
-		await expect(page.locator(".scroller-background .country-facet")).toHaveCount(2);
-		for (const lines of await page.locator(".scroller-background .line-endpoints").all()) {
-			await expect(lines).toHaveAttribute("data-progress", "1");
-		}
-		await expect(page.locator(".scroller-background .label-value")).toHaveCount(8);
-		await expect(page.locator(".year-cursor")).toHaveCount(0);
-		await scrollScene(page, 1, 0.2);
-		await expect(page.locator(".scroller-background .year-label")).toHaveText("in 2023");
-		await expect(page.locator(".country-line").first()).toHaveAttribute("stroke-dashoffset", "0");
+		await expect(page.locator(".waves-summary")).toBeVisible();
+		await expect(page.locator(".waves-summary")).toContainText("in 2023");
+		await expect(page.locator('[data-id="section-1"] .count-bar')).toHaveCount(44);
+		await expect(page.locator('[data-id="section-1"] .country-line')).toHaveCount(0);
 	});
 
 	for (const width of [1440, 1024, 390]) {
 		test(`scroller split-screen layout is readable at ${width}px`, async ({ page }) => {
-			await page.setViewportSize({ width, height: 1000 });
+			await page.setViewportSize({ width, height: width < 768 ? 1400 : 1000 });
 			await scrollScene(page, 0, 0.3);
 			const chart = page.locator("svelte-scroller-background");
 			const caption = page.locator('section[data-id="section-0"] .section-content');
@@ -624,10 +651,10 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 				expect(chartBounds.width).toBeCloseTo(width);
 			}
 			await scrollScene(page, 1, 0.4);
-			await expect(page.locator(".chart-header h2")).toHaveText(
+			await expect(page.locator(".chart-header h3")).toHaveText(
 				"Lowest-low fertility reached countries across Europe, Asia, Latin America and Africa"
 			);
-			const svg = page.locator(".scroller-background svg");
+			const svg = page.locator(".scroller-background svg.layercake-layout-svg");
 			await expect(page.locator(".scroller-background .country-line")).toHaveCount(34);
 			const svgBounds = (await svg.boundingBox())!;
 			expect(svgBounds.x + svgBounds.width).toBeLessThanOrEqual(width);
@@ -638,7 +665,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 		test(`waves retain the chart frame and scale while emphasizing the live count at ${width}px`, async ({
 			page
 		}) => {
-			await page.setViewportSize({ width, height: 1000 });
+			await page.setViewportSize({ width, height: width < 768 ? 1400 : 1000 });
 			const dataResponse = await page.request.get("/data/fertility.csv");
 			const records = parseFertilityCSV(await dataResponse.text());
 			const countryResponse = await page.request.get("/data/countries.json");
@@ -653,7 +680,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 				)
 				.toBeCloseTo(0.5, 2);
 			await page.evaluate(() => document.fonts.ready);
-			const firstBounds = (await background.locator("svg").boundingBox())!;
+			const firstBounds = (await background.locator("svg.layercake-layout-svg").boundingBox())!;
 			const firstTicks = await background.locator(".y-axis .tick text").allTextContents();
 			expect(firstTicks.map((tick) => tick.trim())).toEqual(["0", "2", "4", "6"]);
 			const tickPositions = await background
@@ -663,7 +690,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 			let wavesY: number | undefined;
 			for (const offset of [0.05, 0.2, 0.6, 0.2, 0.85]) {
 				await scrollScene(page, 1, offset);
-				await expect(page.locator(".chart-header h2")).toHaveText(
+				await expect(page.locator(".chart-header h3")).toHaveText(
 					"Lowest-low fertility reached countries across Europe, Asia, Latin America and Africa"
 				);
 				await expect
@@ -671,7 +698,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 						Number(await background.locator(".line-endpoints").getAttribute("data-progress"))
 					)
 					.toBeCloseTo(Math.min(1, offset / 0.8), 2);
-				const bounds = (await background.locator("svg").boundingBox())!;
+				const bounds = (await background.locator("svg.layercake-layout-svg").boundingBox())!;
 				expect(bounds.x).toBeCloseTo(firstBounds.x);
 				wavesY ??= bounds.y;
 				expect(bounds.y).toBeCloseTo(wavesY);
@@ -735,24 +762,25 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 		});
 	}
 
-	test("hero disclaimer is visible", async ({ page }) => {
-		const disclaimer = page.locator(".disclaimer");
-		await expect(disclaimer).toContainText("independent prototype");
+	test("hero research credit is visible", async ({ page }) => {
+		await expect(page.locator(".hero-info")).toContainText(
+			"Based on research by Gianpiero Dalla-Zuanna and Tiziana Leone"
+		);
 	});
 
-	test("all six sections are present", async ({ page }) => {
-		const sections = page.locator("h2");
-		await expect(sections).toHaveCount(6);
+	test("all five narrative chapters are present", async ({ page }) => {
+		await expect(page.locator(".guided-story .section-title")).toHaveCount(5);
 	});
 
 	test("first section explains 1.3 threshold", async ({ page }) => {
-		const section = page.locator("h2").first();
+		const section = page.locator(".guided-story .section-title").first();
 		await expect(section).toContainText("Understanding very low fertility");
+		await expect(page.locator(".guided-story .section-text").first()).toContainText("1.3");
 	});
 
 	test("threshold count chart is present", async ({ page }) => {
-		const countChart = page.locator("text=Number of Countries").first();
-		await expect(countChart).toBeVisible();
+		await scrollScene(page, 1, 0.4);
+		await expect(page.locator(".counter")).toContainText("countries in lowest-low fertility");
 	});
 
 	test("all-data workbook downloads independently of the chart and without JavaScript", async ({
@@ -803,10 +831,73 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 	});
 
 	for (const width of [1440, 390]) {
+		test(`all story charts use contrast-safe yellow-green label text at ${width}px`, async ({
+			page
+		}, testInfo) => {
+			await page.setViewportSize({ width, height: 844 });
+			await page.emulateMedia({ reducedMotion: "reduce" });
+			for (const [index, count] of [
+				[0, 1],
+				[2, 1],
+				[3, 2]
+			]) {
+				const scene = page.locator(`.inline-scene[data-id="section-${index}"]`);
+				const labels = scene.locator('.direct-label[fill="#66751F"]');
+				await expect(labels).toHaveCount(count);
+				for (const label of await labels.all()) {
+					for (const text of await label.locator(".country-name, .label-value").all()) {
+						const fill = await text.evaluate((element) => getComputedStyle(element).fill);
+						expect(contrastRatio(fill, "rgb(255, 255, 255)")).toBeGreaterThanOrEqual(4.5);
+					}
+				}
+				await expect(scene.locator('.path-line[stroke="#A8BD3A"]')).toHaveCount(count);
+				await expect(scene.locator('.endpoint-symbol[fill="#A8BD3A"]')).toHaveCount(count);
+				await scene
+					.locator(":scope > .chart-container")
+					.screenshot({ path: testInfo.outputPath(`chart-${index + 1}-contrast.png`) });
+			}
+			await expect(page.locator('.direct-label[fill="#A8BD3A"]')).toHaveCount(0);
+		});
+	}
+
+	for (const width of [1440, 390]) {
+		test(`explorer uses readable labels, rotated-square markers and ungrouped years at ${width}px`, async ({
+			page
+		}, testInfo) => {
+			await page.setViewportSize({ width, height: 1000 });
+			const chart = page.locator(".explorer-chart");
+			const labels = chart.locator(".direct-label");
+			await expect(labels).toHaveCount(4);
+			await chart.scrollIntoViewIfNeeded();
+			const yellowLabelColor = await labels
+				.nth(1)
+				.evaluate((element) => getComputedStyle(element).fill);
+			const background = await page
+				.locator(".explorer-section")
+				.evaluate((element) => getComputedStyle(element).backgroundColor);
+			for (const surface of [background, "rgb(255, 255, 255)"]) {
+				expect(contrastRatio(yellowLabelColor, surface)).toBeGreaterThanOrEqual(4.5);
+			}
+			await expect(chart.locator(".path-line").nth(1)).toHaveAttribute("stroke", "#A8BD3A");
+			const marker = chart.locator('.endpoint-symbol[data-symbol="3"] rect');
+			await expect(marker).toHaveAttribute("transform", "rotate(45)");
+			const bounds = (await marker.boundingBox())!;
+			expect(bounds.width).toBeCloseTo(bounds.height);
+			await chart.screenshot({ path: testInfo.outputPath("explorer.png") });
+			await chart.locator("summary").click();
+			const years = chart.locator('tbody td[data-th="Year"]');
+			await expect(years.first()).toHaveText("1950");
+			await expect(years.last()).toHaveText("2023");
+			expect((await years.allTextContents()).every((year) => /^\d{4}$/.test(year))).toBe(true);
+			await expect(chart.locator('tbody td[data-th="Total Fertility Rate"]').first()).toHaveText(
+				/^\d+\.\d{3}$/
+			);
+		});
+
 		test(`explorer keeps its ONS selector visible and adds areas explicitly at ${width}px`, async ({
 			page
 		}) => {
-			await page.setViewportSize({ width, height: 1000 });
+			await page.setViewportSize({ width, height: width < 768 ? 1400 : 1000 });
 			const errors: string[] = [];
 			page.on("pageerror", (error) => errors.push(error.message));
 			const selector = page.locator(".country-select");
@@ -933,10 +1024,7 @@ test.describe("Low Fertility Patterns - Scrollytelling Page", () => {
 		const hero = page.locator("h1");
 		await expect(hero).toBeVisible();
 
-		// SVG charts should be visible
-		const svg = page.locator("svg");
-		const svgCount = await svg.count();
-		expect(svgCount).toBeGreaterThan(0);
+		await expect(page.locator(".guided-story svg.layercake-layout-svg").first()).toBeVisible();
 	});
 
 	test("tables have proper structure", async ({ page }) => {

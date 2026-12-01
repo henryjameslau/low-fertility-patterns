@@ -6,7 +6,7 @@
  */
 
 export const projectMetadata = {
-	title: "Very Low Fertility Patterns",
+	title: "How very low fertility spread around the world",
 	subtitle: "An interactive exploration of countries experiencing lowest-low fertility",
 	description:
 		"This prototype explains similarities and differences in lowest-low fertility across 34 countries and territories using data from the UN World Population Prospects 2024, based on research by Dalla-Zuanna & Leone.",

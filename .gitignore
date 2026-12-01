@@ -8,5 +8,7 @@
 *.bak
 .svelte-kit/
 /build/
+/test-results/
+/playwright-report/
 /static/data/json/
 /static/data/places.csv

@@ -1,5 +1,6 @@
 <script>
 	import LineChartWithLegend from "./LineChartWithLegend.svelte";
+	import ChartData from "./ChartData.svelte";
 	import { calculateCohortEarlyLate } from "$lib/data/fertility-client.js";
 
 	/**
@@ -16,7 +17,17 @@
 	 * - countryNames: Object mapping ISO3 to display name
 	 */
 
-	let { asfrData = {}, countries = [], countryNames = {}, scrollProgress = null } = $props();
+	let {
+		asfrData = {},
+		countries = [],
+		countryNames = {},
+		scrollProgress = null,
+		animation = true,
+		idPrefix = "age-facet",
+		tableTitle = "Early and late fertility in Sweden and Italy",
+		expandedTable = null,
+		onTableOpen = (title) => {}
+	} = $props();
 	let viewportWidth = $state(1440);
 	const chartHeight = $derived(viewportWidth < 768 ? 240 : 400);
 
@@ -63,6 +74,15 @@
 	const yMax = $derived(
 		Math.max(1, Math.ceil(Math.max(0, ...earlyLateData.map((record) => record.value)) * 2) / 2)
 	);
+	const tableData = $derived(
+		earlyLateData.map((row) => ({ ...row, country: countryNames[row.location] || row.location }))
+	);
+	const columns = [
+		{ key: "country", label: "Country" },
+		{ key: "label", label: "Age group" },
+		{ key: "year", label: "Year", numeric: true, formatter: (value) => String(value) },
+		{ key: "value", label: "Births per woman", numeric: true, dp: 3 }
+	];
 </script>
 
 <svelte:window bind:innerWidth={viewportWidth} />
@@ -74,12 +94,16 @@
 			{#each countries as iso3 (iso3)}
 				{@const countryName = countryNames[iso3] || iso3}
 				{@const countryData = earlyLateData.filter((record) => record.location === iso3)}
-				<section class="country-facet" data-country={iso3} aria-labelledby={"age-facet-" + iso3}>
-					<h3 id={"age-facet-" + iso3}>{countryName}</h3>
+				<section class="country-facet" data-country={iso3} aria-labelledby={idPrefix + "-" + iso3}>
+					<h4 id={idPrefix + "-" + iso3}>{countryName}</h4>
 					{#if countryData.length}
 						<LineChartWithLegend
 							data={countryData}
 							{scrollProgress}
+							{animation}
+							showData={false}
+							{expandedTable}
+							{onTableOpen}
 							{yMax}
 							xTicks={2}
 							yTicks={5}
@@ -107,6 +131,9 @@
 			</p>
 			<p>These are calendar-year rates, not completed birth-cohort fertility.</p>
 		</div>
+		{#if scrollProgress === null}
+			<ChartData title={tableTitle} data={tableData} {columns} {expandedTable} {onTableOpen} />
+		{/if}
 	{:else}
 		<p class="no-data">No data available for selected countries.</p>
 	{/if}
@@ -133,7 +160,7 @@
 		min-width: 0;
 	}
 
-	.country-facet h3 {
+	.country-facet h4 {
 		margin: 0 0 0.5rem;
 		font-size: 1.125rem;
 		text-align: center;

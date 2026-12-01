@@ -15,6 +15,7 @@
 		threshold = null,
 		showLabels = true,
 		showSymbols = true,
+		labelColorOverrides = {},
 		highlighted = null
 	} = $props();
 
@@ -35,9 +36,7 @@
 			};
 		})
 	);
-	const stackValues = $derived(
-		trackLabels && $width < 260 && ends.some((end) => end.label.length > 12)
-	);
+	const stackValues = $derived(trackLabels && ends.some((end) => end.label.length > 12));
 	const labelYs = $derived(
 		spreadEndpointLabels(
 			ends.map((end) => end.y),
@@ -102,7 +101,7 @@
 					class="direct-label"
 					x={labelX}
 					y={labelYs[index]}
-					fill={end.color}
+					fill={labelColorOverrides[end.color] ?? end.color}
 					dominant-baseline="middle"
 				>
 					<tspan class="country-name">{end.label}</tspan>

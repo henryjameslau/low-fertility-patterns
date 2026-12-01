@@ -19,7 +19,7 @@ export function load({ url }) {
 	return {
 		// This title and description will populate the page metadata
 		// You can override these layout-level values using per-route +page.js load functions
-		pageTitle: "Very Low Fertility Patterns - Prototype",
+		pageTitle: "How very low fertility spread around the world - Prototype",
 		pageDescription:
 			"An interactive exploration of countries experiencing lowest-low fertility, comparing patterns and trajectories using data from the UN World Population Prospects 2024.",
 		canonicalUrl
